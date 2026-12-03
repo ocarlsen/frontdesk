@@ -53,7 +53,7 @@ class GmailClient:
         url = f"{BASE}/{endpoint}"
         for attempt in range(self.retries + 1):
             resp = self.session.request(method, url, params=params, json=body,
-                                        timeout=self.timeout)  # pyright: ignore[reportArgumentType]  # google-auth stubs say int; requests takes float
+                                        timeout=self.timeout)  # pyright: ignore[reportArgumentType]  # google-auth infers int from its default (120); requests takes float
             if resp.status_code in (200, 204):
                 return resp.json() if resp.content else {}
             if retry and resp.status_code in RETRY_STATUSES and attempt < self.retries:
