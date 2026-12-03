@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import logging
 import sys
 
 from . import config
@@ -16,7 +17,15 @@ def _positive(v: str) -> int:
     return n
 
 
+def configure_logging() -> None:
+    """Diagnostics (the server's background-thread warnings) go to stderr; output stays print.
+    WARNING, never INFO: at INFO, dependencies log the OAuth redirect (with its authorization
+    code) and one line per HTTP request to the model."""
+    logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(levelname)s %(message)s")
+
+
 def main(argv: list[str] | None = None) -> int:
+    configure_logging()
     p = argparse.ArgumentParser(prog="frontdesk")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("sync", help="pull recent Gmail threads (read-only)")
