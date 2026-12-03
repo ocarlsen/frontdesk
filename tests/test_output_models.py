@@ -1,6 +1,7 @@
 """The LLM output models: the schema sent to providers is generated from the pydantic model and
-must stay byte-for-byte what the hand-written dicts were (PROMPT_VERSION hashes it, so a change
-re-triages every stored item), and validation must not be looser than the old hand checks."""
+must stay equal to the hand-written dicts it replaced (same keys, values, property and required
+order; dict key order may differ, which providers ignore and PROMPT_VERSION hashes with
+sort_keys), and validation must not be looser than the old hand checks."""
 import json
 
 import pytest
@@ -10,7 +11,8 @@ from frontdesk.providers import ProviderError
 from frontdesk.providers.gemini_provider import gemini_schema
 from frontdesk.providers.openai_provider import strict_schema
 
-# PROMPT_VERSION before the pydantic move; if this changes, stored triage is re-run (API spend).
+# Re-triage tripwire: PROMPT_VERSION hashes the triage SYSTEM prompt and SCHEMA, and a new value
+# re-runs every stored triage (API spend). A deliberate prompt edit updates this constant.
 OLD_PROMPT_VERSION = "242f09605925"
 
 OLD_TRIAGE = {'type': 'object',
@@ -57,7 +59,7 @@ def test_generated_schema_equals_old_literal(name, new, old):
     assert new["required"] == old["required"]
 
 
-def test_prompt_version_unchanged():
+def test_prompt_version_is_the_pinned_one():
     assert triage.PROMPT_VERSION == OLD_PROMPT_VERSION
 
 
@@ -83,6 +85,8 @@ def test_good_replies_still_validate():
 @pytest.mark.parametrize("fn,good,bad", [
     (triage.validate, GOOD_TRIAGE, {"urgency": "5"}),
     (triage.validate, GOOD_TRIAGE, {"urgency": 6}),
+    (triage.validate, GOOD_TRIAGE, {"urgency": 3.0}),
+    (triage.validate, GOOD_TRIAGE, {"urgency": True}),
     (triage.validate, GOOD_TRIAGE, {"bucket": "other"}),
     (triage.validate, GOOD_TRIAGE, {"summary": 3}),
     (triage.validate, GOOD_TRIAGE, {"extra": 1}),
@@ -103,9 +107,9 @@ def test_malformed_raises_provider_error(fn, good, bad):
 @pytest.mark.parametrize("fn,good", [(triage.validate, GOOD_TRIAGE), (assist.validate, GOOD_ASK),
                                      (eval_attribution.validate_judge, GOOD_JUDGE)])
 def test_missing_key_and_non_dict_raise_provider_error(fn, good):
-    with pytest.raises(ProviderError):
-        fn({k: v for k, v in good.items() if k != "quote" and k != "summary"
-            and k != "draft_reply"} | {"zzz": 1})
+    for missing in good:
+        with pytest.raises(ProviderError):
+            fn({k: v for k, v in good.items() if k != missing})
     with pytest.raises(ProviderError):
         fn(["not", "a", "dict"])
 

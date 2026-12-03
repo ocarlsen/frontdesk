@@ -3,6 +3,8 @@ provider and the validation of the reply. `json_schema` flattens pydantic's outp
 shape providers accept (no titles, no $defs/$ref); `parse` maps ValidationError to ProviderError."""
 from __future__ import annotations
 
+from typing import Any
+
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from .base import ProviderError
@@ -15,7 +17,7 @@ class OutputModel(BaseModel):
     model_config = STRICT
 
 
-def _strip_titles(node):
+def _strip_titles(node: Any) -> Any:
     # `title` is dropped only where it is schema metadata, never a property literally named title
     if isinstance(node, dict):
         out = {}
@@ -36,7 +38,7 @@ def json_schema(model: type[BaseModel]) -> dict:
     raw = model.model_json_schema()
     defs = raw.get("$defs", {})
 
-    def inline(node):
+    def inline(node: Any) -> Any:
         if isinstance(node, dict):
             if "$ref" in node:
                 return inline(defs[node["$ref"].rsplit("/", 1)[-1]])
@@ -45,7 +47,9 @@ def json_schema(model: type[BaseModel]) -> dict:
             return [inline(v) for v in node]
         return node
 
-    return _strip_titles(inline(raw))
+    out = _strip_titles(inline(raw))
+    assert isinstance(out, dict)
+    return out
 
 
 def parse(model: type[BaseModel], raw, what: str) -> BaseModel:
