@@ -23,6 +23,7 @@ from __future__ import annotations
 import email.utils
 import ipaddress
 import json
+import logging
 import os
 import re
 import secrets
@@ -39,6 +40,9 @@ from urllib.parse import parse_qs
 from .. import config
 from ..items import GMAIL_THREAD, Item
 from ..store import Store
+
+# Background-thread failures go here, type name only: an exception's message can quote mail text.
+log = logging.getLogger(__name__)
 
 STATIC_DIR = Path(__file__).parent
 STATIC = {
@@ -256,7 +260,7 @@ def sync_soon(db_path: Path) -> threading.Thread:
             run_sync(db_path, config.settings())
         except Exception as e:  # noqa: BLE001 - report the type only, as the auto-sync loop does
             _record_sync(False, type(e).__name__)
-            print(f"sync after connect: {type(e).__name__}", flush=True)
+            log.warning("sync after connect: %s", type(e).__name__)
 
     t = threading.Thread(target=go, name="sync-after-connect", daemon=True)
     t.start()
@@ -280,7 +284,7 @@ def start_autosync(db_path: Path, minutes: int) -> threading.Thread | None:
                 run_sync(db_path, config.settings())
             except Exception as e:  # noqa: BLE001 - keep the loop alive; report the type only
                 _record_sync(False, type(e).__name__)
-                print(f"auto-sync: {type(e).__name__}", flush=True)
+                log.warning("auto-sync: %s", type(e).__name__)
 
     t = threading.Thread(target=loop, name="auto-sync", daemon=True)
     t.start()
@@ -1334,7 +1338,7 @@ def start_dispatcher(db_path: Path, interval: float = 2.0) -> threading.Thread:
                 finally:
                     store.db.close()
             except Exception as e:  # noqa: BLE001 - keep the loop alive; report the type only
-                print(f"send dispatcher: {type(e).__name__}", flush=True)
+                log.warning("send dispatcher: %s", type(e).__name__)
             threading.Event().wait(interval)
 
     t = threading.Thread(target=loop, name="send-dispatcher", daemon=True)

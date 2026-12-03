@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import logging
 import sys
 
 from . import config
@@ -17,6 +18,8 @@ def _positive(v: str) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # Diagnostics (the server's background-thread warnings) go to stderr; output stays print.
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     p = argparse.ArgumentParser(prog="frontdesk")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("sync", help="pull recent Gmail threads (read-only)")
