@@ -20,12 +20,25 @@ from __future__ import annotations
 import re
 import time
 from dataclasses import dataclass, field
+from typing import Protocol
 from urllib.parse import urlparse
 
 from ..gmail.sync import SyncResult
 from ..store import Store
 from .client import SlackClient, SlackError
-from .normalize import display_name, dm_to_item, is_system, mentions, thread_to_item
+from .normalize import NameOf, display_name, dm_to_item, is_system, mentions, thread_to_item
+
+
+class SlackReader(Protocol):
+    """The calls sync makes: SlackClient, or the demo fixtures standing in for it."""
+
+    def auth_test(self) -> dict: ...
+    def list_conversations(self) -> list[dict]: ...
+    def history(self, channel: str, oldest_ts: str) -> list[dict]: ...
+    def replies(self, channel: str, thread_ts: str) -> list[dict]: ...
+    def info(self, channel: str) -> dict: ...
+    def user(self, user_id: str) -> dict: ...
+    def mark(self, channel: str, ts: str) -> dict: ...
 
 
 @dataclass
@@ -97,7 +110,7 @@ class Workspace:
     owner: str
     team: str
     host: str
-    name_of: object
+    name_of: NameOf
 
 
 def workspace(client, log=lambda s: None) -> Workspace:
@@ -222,7 +235,7 @@ def _candidates(conv: dict, history: list[dict], owner: str, window: float,
 
 
 def sync(store: Store, settings: dict, token: str, log=print,
-         client: SlackClient | None = None, now: float | None = None) -> SyncResult:
+         client: SlackReader | None = None, now: float | None = None) -> SyncResult:
     """One bad conversation (a history error, a missing scope on one channel) is logged and
     skipped so it cannot abort the run; auth and the conversation listing still raise.
 

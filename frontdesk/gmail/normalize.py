@@ -75,7 +75,7 @@ def _find_part(part: dict, mime: str) -> dict | None:
 URL_CAP = 160   # long tracking links keep their host and path start; the host is the signal
 
 
-def _link_target(href: str) -> str:
+def _link_target(href: str | None) -> str:
     """The address a link really points to, for the model to weigh (a "View invoice" link to an
     unrelated host is a phishing signal). Only web and mail links; never javascript:, cid: or
     in-page anchors."""

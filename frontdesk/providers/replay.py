@@ -44,9 +44,9 @@ class ReplayProvider:
                  aliases: dict[str, str] | None = None):
         """aliases: {item id as loaded: id it was recorded under}, for ids that change between
         loads (the demo shifts Slack timestamps, which are part of a channel thread's id)."""
-        if not isinstance(recordings, dict):
-            recordings = json.loads(Path(recordings).read_text())
-        self.recordings = recordings
+        self.recordings: dict[str, dict] = (
+            recordings if isinstance(recordings, dict)
+            else json.loads(Path(recordings).read_text()))
         self.aliases = aliases or {}
 
     def key_for(self, item_id: str) -> str | None:

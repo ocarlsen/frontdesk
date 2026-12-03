@@ -17,6 +17,7 @@ Any failure raises UnansweredError naming the step; there is no partial or empty
 from __future__ import annotations
 
 import email
+import email.message
 import email.policy
 import imaplib
 import os
@@ -332,7 +333,8 @@ def find_unanswered(cfg: ImapConfig, days: int = 14, now: datetime | None = None
         raise UnansweredError("timeout", str(e)) from e
 
 
-def _run(client, cfg: ImapConfig, owner: str, days: int, now: datetime) -> list[dict]:
+def _run(client: imaplib.IMAP4, cfg: ImapConfig, owner: str, days: int,
+         now: datetime) -> list[dict]:
     with _step("imap login"):
         client.login(cfg.account, cfg.password)
     with _step("imap list"):
@@ -354,11 +356,11 @@ def _run(client, cfg: ImapConfig, owner: str, days: int, now: datetime) -> list[
                          now, cfg.ignore)
 
 
-def _search(client, query: str) -> list[str]:
+def _search(client: imaplib.IMAP4, query: str) -> list[str]:
     return _uids(_ok(*client.uid("SEARCH", "X-GM-RAW", _quote(query)), "SEARCH"))
 
 
-def _fetch(client, uids: list[str], items: str) -> list:
+def _fetch(client: imaplib.IMAP4, uids: list[str], items: str) -> list:
     out: list = []
     for i in range(0, len(uids), FETCH_CHUNK):
         out += _ok(*client.uid("FETCH", ",".join(uids[i:i + FETCH_CHUNK]), items), "FETCH")

@@ -370,7 +370,8 @@ class Store:
 
     # ---- usage: counts and costs only, for `frontdesk stats`
     @staticmethod
-    def _log_usage(db, kind: str, source: str = "", model: str = "", cost_usd: float = 0.0,
+    def _log_usage(db, kind: str, source: str = "", model: str = "",
+                   cost_usd: float | None = 0.0,
                    tokens_in: int = 0, tokens_out: int = 0, origin: str = "") -> None:
         if kind not in USAGE_KINDS or (origin and origin not in ORIGINS):
             raise ValueError(f"usage: bad kind/origin {kind!r}/{origin!r}")
@@ -880,9 +881,11 @@ class Store:
                 raise InvalidMemory(f"What's going on holds at most {SITUATION_MAX_ITEMS} items; "
                                     "delete one first")
             t = now()
-            return db.execute("INSERT INTO situation (text, author, created_at, updated_at, "
-                              "thread_id, thread_seen) VALUES (?,?,?,?,?,?)",
-                              (text, author, t, t, thread_id or "", seen)).lastrowid
+            rowid = db.execute("INSERT INTO situation (text, author, created_at, updated_at, "
+                               "thread_id, thread_seen) VALUES (?,?,?,?,?,?)",
+                               (text, author, t, t, thread_id or "", seen)).lastrowid
+            assert rowid is not None   # an INSERT always sets lastrowid
+            return rowid
 
     def sync_situation(self, author: str, entries: list) -> tuple[int, int, int]:
         """Replace one session's What's going on items with `entries`, its complete current list
@@ -1062,6 +1065,7 @@ class Store:
             cur = db.execute("INSERT INTO actions (idem_key, item_id, kind, payload, status, "
                              "created_at) VALUES (?,?,?,?,?,?)",
                              (idem_key, item_id, kind, json.dumps(payload), "pending", now()))
+            assert cur.lastrowid is not None   # an INSERT always sets lastrowid
             return cur.lastrowid
 
     def finish_action(self, action_id: int, status: str, result: dict | None = None) -> None:

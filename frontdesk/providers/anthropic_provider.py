@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import json
 import time
+from typing import cast
 
 import anthropic
+from anthropic.types.beta import BetaOutputConfigParam
 
 from .base import Completion, ProviderError, ProviderRefusal, Usage
 
@@ -37,8 +39,10 @@ class AnthropicProvider:
                 max_tokens=max_tokens,
                 system=system,
                 messages=[{"role": "user", "content": user}],
-                output_config={"effort": self.effort,
-                               "format": {"type": "json_schema", "schema": schema}},
+                # effort is a free-form setting string; the SDK types it as a closed Literal.
+                output_config=cast(BetaOutputConfigParam, {
+                    "effort": self.effort,
+                    "format": {"type": "json_schema", "schema": schema}}),
                 betas=[FALLBACK_BETA],
                 fallbacks="default",
             )
