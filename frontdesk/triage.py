@@ -15,8 +15,10 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from typing import Literal
 
+from pydantic import field_validator
+
 from . import traces as traces_mod
-from .items import BUCKETS, Item, Triage, model_dict
+from .items import Bucket, Item, Triage, model_dict
 from .pricing import cost_usd
 from .providers import Provider, ProviderError, ProviderRefusal
 from .providers.schema import OutputModel, json_schema, parse
@@ -53,11 +55,19 @@ works]. No signature line. If messages marked is_mine show the owner already rep
 new arrived since, the bucket is fyi."""
 
 class TriageOutput(OutputModel):
-    bucket: Literal[BUCKETS]
+    bucket: Bucket
     urgency: Literal[1, 2, 3, 4, 5]
     reason: str
     proposed_reply: str
     summary: str
+
+    # Literal matches by equality, so 3.0 and True would pass as 3 and 1: require a real int.
+    @field_validator("urgency", mode="before")
+    @classmethod
+    def _int_urgency(cls, v):
+        if type(v) is not int:
+            raise ValueError("urgency must be an integer")
+        return v
 
 
 SCHEMA = json_schema(TriageOutput)

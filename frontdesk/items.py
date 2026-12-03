@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import asdict, dataclass, field
+from typing import Literal, get_args
 
 # A Gmail thread's item id ("gmail:" + the thread id); group 1 is the thread id.
 GMAIL_THREAD = re.compile(r"gmail:([0-9a-f]{6,32})")
@@ -66,7 +67,8 @@ def model_dict(item: Item) -> dict:
     return d
 
 
-BUCKETS = ("needs_you", "fyi", "ignore")
+Bucket = Literal["needs_you", "fyi", "ignore"]
+BUCKETS: tuple[str, ...] = get_args(Bucket)
 
 
 @dataclass
