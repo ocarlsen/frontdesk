@@ -226,7 +226,8 @@ model-free IMAP check for threads still waiting on your reply: [docs/unanswered.
 ```
 .venv/bin/pip install -e '.[dev]'
 .venv/bin/pytest -q            # offline: fake and replay providers, no network
-.venv/bin/ruff check frontdesk tests
+.venv/bin/ruff check frontdesk tests tools
+.venv/bin/pyright --pythonpath .venv/bin/python   # type check (basic mode), as in CI
 ```
 
 If you turn on `triage_traces` in `settings.json`, every Sync, Keep or `frontdesk triage` appends
