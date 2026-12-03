@@ -31,6 +31,11 @@ def test_configure_logging_keeps_dependency_info_quiet():
     root.handlers.clear()   # basicConfig is a no-op while pytest's handlers are attached
     try:
         configure_logging()
+        # One stderr handler installed: proves basicConfig ran (root is WARNING by default anyway).
+        assert len(root.handlers) == 1
+        assert isinstance(root.handlers[0], logging.StreamHandler)
+        fmt = root.handlers[0].formatter
+        assert fmt is not None and fmt._fmt == "%(asctime)s %(levelname)s %(message)s"
         assert root.level == logging.WARNING
         for name in ("google_auth_oauthlib.flow", "httpx2", "httpx", "anthropic"):
             assert not logging.getLogger(name).isEnabledFor(logging.INFO), name
