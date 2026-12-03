@@ -18,9 +18,12 @@ import json
 from datetime import UTC, datetime
 from email.utils import parseaddr
 
+from pydantic import field_validator
+
 from .items import Item, model_dict
 from .pricing import cost_usd
 from .providers import Provider, ProviderError
+from .providers.schema import OutputModel, json_schema, parse
 from .store import OWNER, Store, check_author, is_legacy_slack_name, owner_keys
 
 ADVISE = ("What do you think? Read what this person is really asking for, how it fits my goals "
@@ -78,22 +81,37 @@ situation_suggestions: only durable changes in the owner's own situation that th
 shows and <owner_situation> does not already list: a decision they made, a new open matter, or
 something now resolved. At most 3, each one short sentence. Usually empty."""
 
-SCHEMA = {
-    "type": "object",
-    "properties": {
-        "answer": {"type": "string"},
-        "draft_reply": {"type": "string"},
-        "note_suggestions": {
-            "type": "array",
-            "items": {"type": "object",
-                      "properties": {"who": {"type": "string"}, "text": {"type": "string"}},
-                      "required": ["who", "text"], "additionalProperties": False},
-        },
-        "situation_suggestions": {"type": "array", "items": {"type": "string"}},
-    },
-    "required": ["answer", "draft_reply", "note_suggestions", "situation_suggestions"],
-    "additionalProperties": False,
-}
+class NoteSuggestion(OutputModel):
+    who: str
+    text: str
+
+
+class AskOutput(OutputModel):
+    answer: str
+    draft_reply: str
+    note_suggestions: list[NoteSuggestion]
+    situation_suggestions: list[str]
+
+    # The lists are lenient on purpose: malformed or empty entries are dropped, not an error.
+    @field_validator("note_suggestions", mode="before")
+    @classmethod
+    def _notes(cls, v):
+        if not isinstance(v, list):
+            return []
+        return [{"who": n["who"].strip()[:200], "text": n["text"].strip()[:300]} for n in v
+                if isinstance(n, dict) and isinstance(n.get("who"), str)
+                and isinstance(n.get("text"), str)
+                and n["who"].strip() and n["text"].strip()][:3]
+
+    @field_validator("situation_suggestions", mode="before")
+    @classmethod
+    def _situation(cls, v):
+        if not isinstance(v, list):
+            return []
+        return [t.strip()[:300] for t in v if isinstance(t, str) and t.strip()][:3]
+
+
+SCHEMA = json_schema(AskOutput)
 
 RELATED_BODY_CAP = 1500
 
@@ -276,22 +294,12 @@ def build_prompt(store: Store, item: Item, question: str, profile: str, *, autho
 
 
 def validate(raw: dict) -> dict:
-    if set(raw) != set(SCHEMA["required"]):
-        raise ProviderError(f"ask output keys {sorted(raw)}")
-    if not isinstance(raw["answer"], str) or not raw["answer"].strip():
+    out = parse(AskOutput, raw, "ask").model_dump()
+    if not out["answer"].strip():
         raise ProviderError("ask returned no answer")
-    if not isinstance(raw["draft_reply"], str):
-        raise ProviderError("ask draft_reply not a string")
-    notes = [n for n in raw.get("note_suggestions") or []
-             if isinstance(n, dict) and str(n.get("who", "")).strip()
-             and str(n.get("text", "")).strip()][:3]
-    situation = [t.strip()[:300] for t in raw.get("situation_suggestions") or []
-                 if isinstance(t, str) and t.strip()][:3]
-    return {"answer": raw["answer"].strip()[:6000],
-            "draft_reply": raw["draft_reply"].strip()[:4000],
-            "note_suggestions": [{"who": n["who"].strip()[:200], "text": n["text"].strip()[:300]}
-                                 for n in notes],
-            "situation_suggestions": situation}
+    out["answer"] = out["answer"].strip()[:6000]
+    out["draft_reply"] = out["draft_reply"].strip()[:4000]
+    return out
 
 
 def ask(store: Store, provider: Provider, item_id: str, question: str, profile: str = "", *,

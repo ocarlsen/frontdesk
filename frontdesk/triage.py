@@ -13,11 +13,13 @@ import hashlib
 import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
+from typing import Literal
 
 from . import traces as traces_mod
 from .items import BUCKETS, Item, Triage, model_dict
 from .pricing import cost_usd
 from .providers import Provider, ProviderError, ProviderRefusal
+from .providers.schema import OutputModel, json_schema, parse
 from .store import OWNER, Store, now
 
 SYSTEM = """You triage one conversation for the owner of an inbox and propose a reply.
@@ -50,18 +52,15 @@ support; where the owner must supply something, write a bracketed placeholder li
 works]. No signature line. If messages marked is_mine show the owner already replied and nothing
 new arrived since, the bucket is fyi."""
 
-SCHEMA = {
-    "type": "object",
-    "properties": {
-        "bucket": {"type": "string", "enum": list(BUCKETS)},
-        "urgency": {"type": "integer", "enum": [1, 2, 3, 4, 5]},
-        "reason": {"type": "string"},
-        "proposed_reply": {"type": "string"},
-        "summary": {"type": "string"},
-    },
-    "required": ["bucket", "urgency", "reason", "proposed_reply", "summary"],
-    "additionalProperties": False,
-}
+class TriageOutput(OutputModel):
+    bucket: Literal[BUCKETS]
+    urgency: Literal[1, 2, 3, 4, 5]
+    reason: str
+    proposed_reply: str
+    summary: str
+
+
+SCHEMA = json_schema(TriageOutput)
 
 
 # Changes whenever the instructions or output contract change, so stored triage made under an
@@ -138,18 +137,8 @@ def render_user(item: Item, today: str) -> str:
 def validate(raw: dict) -> dict:
     """Re-check the schema in code: a provider without strict structured output (or a future
     adapter bug) must not get malformed data into the store."""
-    if set(raw) != set(SCHEMA["required"]):
-        raise ProviderError(f"triage output keys {sorted(raw)}")
-    if raw["bucket"] not in BUCKETS:
-        raise ProviderError(f"triage bucket {raw['bucket']!r}")
-    if not isinstance(raw["urgency"], int) or not 1 <= raw["urgency"] <= 5:
-        raise ProviderError(f"triage urgency {raw['urgency']!r}")
-    if not isinstance(raw["reason"], str) or not isinstance(raw["proposed_reply"], str):
-        raise ProviderError("triage reason/proposed_reply not strings")
-    out = dict(raw)
+    out = parse(TriageOutput, raw, "triage").model_dump()
     out["reason"] = out["reason"].strip()[:200]
-    if not isinstance(out["summary"], str):
-        raise ProviderError("triage summary not a string")
     out["summary"] = out["summary"].strip()[:1200]
     out["proposed_reply"] = out["proposed_reply"].strip()[:REPLY_CAP]
     if out["bucket"] != "needs_you":

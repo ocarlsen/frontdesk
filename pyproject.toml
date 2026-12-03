@@ -13,6 +13,8 @@ license-files = ["LICENSE", "NOTICE"]
 authors = [{ name = "Owen Carlsen" }]
 dependencies = [
     "anthropic>=2.3.0",
+    # anthropic already pulls it in; output models (frontdesk/providers/schema.py) use it directly
+    "pydantic>=2.7",
     "google-auth>=2.62.0",
     "google-auth-oauthlib>=1.5.0",
     # google.auth.transport.requests needs it at runtime
