@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+from typing import cast
 
 from google.auth.exceptions import RefreshError
 from google.auth.transport.requests import Request
@@ -75,7 +76,7 @@ def _run_flow(secret: Path, scopes: list[str] = SCOPES) -> Credentials:
             "Google Cloud Console and save its JSON there."
         )
     flow = InstalledAppFlow.from_client_secrets_file(str(secret), scopes)
-    return flow.run_local_server(port=0, open_browser=True)
+    return cast(Credentials, flow.run_local_server(port=0, open_browser=True))   # stubs: a union
 
 
 def credentials(token_path: Path | None = None, secret_path: Path | None = None,

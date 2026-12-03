@@ -216,7 +216,8 @@ def dm_to_item(conv: dict, raw: Iterable[dict], owner_id: str, host: str,
     built from display names, never keys."""
     team = _team(team)
     msgs = _ordered(raw)[-MAX_MESSAGES:]
-    messages = [to_message(m, owner_id, name_of, team) for m in msgs]
+    # _ordered already dropped system events, so to_message never returns None here.
+    messages = [x for m in msgs if (x := to_message(m, owner_id, name_of, team)) is not None]
     if not messages:
         return None
     channel = conv["id"]
@@ -269,7 +270,8 @@ def thread_to_item(conv: dict, raw: Iterable[dict], owner_id: str, host: str,
     root_ts = root.get("thread_ts") or root["ts"]
     if len(msgs) > MAX_MESSAGES:
         msgs = [root, *msgs[-(MAX_MESSAGES - 1):]]
-    messages = [to_message(m, owner_id, name_of, team) for m in msgs]
+    # _ordered already dropped system events, so to_message never returns None here.
+    messages = [x for m in msgs if (x := to_message(m, owner_id, name_of, team)) is not None]
     channel = conv["id"]
     threaded = len(msgs) > 1 or bool(root.get("reply_count"))
     me = user_key(team, owner_id) if owner_id else ""

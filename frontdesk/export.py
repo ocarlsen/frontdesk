@@ -111,11 +111,13 @@ def export_demo(out: Path, cname: str | None = None, now: datetime | None = None
         for r in rows:
             # The People strip's data (the people half of GET /api/ask): read-only in the demo.
             item = store.get_item(r["item"]["id"])
+            assert item is not None   # rows were read from this store a moment ago
             (out / "api" / "people" / f"{static_file(item.id)}.json").write_text(
                 json.dumps({**server.people_payload(store, item), "demo": True}))
             for i, m in enumerate(r["item"]["messages"]):
                 if m["has_html"]:
                     doc = server.message_html(store, r["item"]["id"], i)
+                    assert doc is not None   # has_html came from this store's own stored HTML
                     name = f"{static_file(r['item']['id'])}-{i}"
                     for suffix, csp in (("", meta), ("-images", meta_images)):
                         (out / "msg" / f"{name}{suffix}.html").write_text(doc.replace(

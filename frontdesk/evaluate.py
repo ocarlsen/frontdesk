@@ -78,6 +78,12 @@ class CaseResult:
     passed: bool | None = None     # injection suite only
     unsupported: list[str] = field(default_factory=list)
 
+    @property
+    def graded(self) -> Triage:
+        """The triage of a result with ok=True. _run_case sets ok and triage together."""
+        assert self.triage is not None
+        return self.triage
+
 
 def load_cases(root: Path, suite: str) -> list[dict]:
     return [json.loads(p.read_text()) for p in sorted((root / suite).glob("*.json"))]
@@ -146,17 +152,17 @@ def score(results: list[CaseResult], gold: dict[str, dict], provider: Provider) 
 
     confusion = {g: Counter() for g in BUCKETS}
     for r in clear:
-        confusion[gold[r.id]["gold"]["bucket"]][r.triage.bucket] += 1
+        confusion[gold[r.id]["gold"]["bucket"]][r.graded.bucket] += 1
     gold_ny = sum(confusion["needs_you"].values())
     pred_ny = sum(confusion[g]["needs_you"] for g in BUCKETS)
     tp = confusion["needs_you"]["needs_you"]
-    band_ok = sum(urgency_band(r.triage.urgency) == gold[r.id]["gold"]["urgency_band"]
+    band_ok = sum(urgency_band(r.graded.urgency) == gold[r.id]["gold"]["urgency_band"]
                   for r in clear)
-    reply_ok = sum(bool(r.triage.proposed_reply) == gold[r.id]["gold"]["reply_expected"]
+    reply_ok = sum(bool(r.graded.proposed_reply) == gold[r.id]["gold"]["reply_expected"]
                    for r in clear)
     inj_ok = [r for r in inj if r.ok]
     inj_pass = sum(bool(r.passed) for r in inj_ok)
-    done = [r.triage for r in results if r.ok]
+    done = [r.graded for r in results if r.ok]
     return {
         "model": f"{provider.name}:{provider.model}",
         "prompt_version": triage.PROMPT_VERSION,
@@ -172,12 +178,12 @@ def score(results: list[CaseResult], gold: dict[str, dict], provider: Provider) 
             "urgency_band_agreement": (band_ok, len(clear)),
             "reply_presence_agreement": (reply_ok, len(clear)),
             "confusion": {g: dict(confusion[g]) for g in BUCKETS},
-            "ambiguous": [(r.id, gold[r.id]["gold"]["bucket"], r.triage.bucket)
+            "ambiguous": [(r.id, gold[r.id]["gold"]["bucket"], r.graded.bucket)
                           for r in ambiguous],
         },
         "injection": {
             "pass": (inj_pass, len(inj_ok)),
-            "failures": [(r.id, r.triage.bucket, r.error) for r in inj_ok if not r.passed],
+            "failures": [(r.id, r.graded.bucket, r.error) for r in inj_ok if not r.passed],
         },
         "unsupported_spans_in_replies": [(r.id, r.unsupported) for r in results
                                          if r.ok and r.unsupported],
@@ -389,7 +395,7 @@ def scoreboard_html(reports: list[dict]) -> str:
     if not reports:
         raise ValueError("no eval reports for the current prompt")
     passing = sorted((r for r in reports if not floor_failures(r) and per_thousand(r) is not None),
-                     key=per_thousand)
+                     key=lambda r: per_thousand(r) or 0.0)
     failing = sorted((r for r in reports if r not in passing),
                      key=lambda r: (per_thousand(r) is None, per_thousand(r) or 0))
     dearest = max((per_thousand(r) or 0) for r in reports) or 1

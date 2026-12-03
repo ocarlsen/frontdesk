@@ -4,6 +4,7 @@ only, never a raw response body, since bodies can echo mail content into logs.""
 from __future__ import annotations
 
 import time
+from collections.abc import Sequence
 
 from google.auth.transport.requests import AuthorizedSession
 from google.oauth2.credentials import Credentials
@@ -52,7 +53,7 @@ class GmailClient:
         url = f"{BASE}/{endpoint}"
         for attempt in range(self.retries + 1):
             resp = self.session.request(method, url, params=params, json=body,
-                                        timeout=self.timeout)
+                                        timeout=self.timeout)  # pyright: ignore[reportArgumentType]  # google-auth stubs say int; requests takes float
             if resp.status_code in (200, 204):
                 return resp.json() if resp.content else {}
             if retry and resp.status_code in RETRY_STATUSES and attempt < self.retries:
@@ -88,7 +89,8 @@ class GmailClient:
         """fmt "metadata" returns headers and labels without bodies (a third of the quota)."""
         return self._get(f"threads/{thread_id}", {"format": fmt})
 
-    def modify_thread(self, thread_id: str, add: list[str] = (), remove: list[str] = ()) -> dict:
+    def modify_thread(self, thread_id: str, add: Sequence[str] = (),
+                      remove: Sequence[str] = ()) -> dict:
         """Label changes are idempotent (removing INBOX twice is a no-op), so retry is safe."""
         return self._request("POST", f"threads/{thread_id}/modify",
                              body={"addLabelIds": list(add), "removeLabelIds": list(remove)})

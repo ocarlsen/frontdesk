@@ -204,7 +204,7 @@ def checks(environ=os.environ, probe=None, online: bool = False,
 def _slack_client(s: dict, environ):
     from .slack.client import SlackClient
     from .sources import slack_token
-    return SlackClient(environ.get("SLACK_USER_TOKEN", "").strip() or slack_token(s))
+    return SlackClient(environ.get("SLACK_USER_TOKEN", "").strip() or slack_token(s) or "")
 
 
 MARK = {"ok": "ok  ", "warn": "warn", "fail": "FAIL"}

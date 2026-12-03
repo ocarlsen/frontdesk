@@ -15,6 +15,7 @@ box (edit, confirm, undo as usual), and a suggestion is saved only when the owne
 from __future__ import annotations
 
 import json
+from collections.abc import Collection
 from datetime import UTC, datetime
 from email.utils import parseaddr
 
@@ -201,7 +202,7 @@ def resolve_participant(item: Item, who: str) -> str | None:
     return None
 
 
-def note_line(person: dict, exclude: set[str] = frozenset()) -> str:
+def note_line(person: dict, exclude: Collection[str] = frozenset()) -> str:
     """One person in <owner_notes>: their addresses, the name only when the owner typed one
     (people.name has no other writer; display names from mail never get here), then who wrote
     the note and when. 'fab@x.com, f@x.com (written by the owner, 2026-10-28): text'. Slack

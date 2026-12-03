@@ -79,7 +79,7 @@ def _slack_target(item) -> tuple[str, str | None, str]:
     return channel, ts, item.subject.split(":", 1)[0] + " (thread)"
 
 
-def prepare(store: Store, item_id: str, body: str, seen_updated_at: str,
+def prepare(store: Store, item_id: str, body: object, seen_updated_at: str,
             gmail: GmailClient | None, client_key: str, now: datetime | None = None,
             slack=None, reply_all: bool = False) -> dict:
     now = now or _now()
@@ -220,9 +220,12 @@ def dispatch_due(store: Store, gmail_factory, now: datetime | None = None,
         else:
             is_slack = p.get("source") == "slack"
             try:   # before any request: whatever goes wrong here, nothing was sent
-                if is_slack and slack_factory is None:
-                    raise SlackError("chat.postMessage", "not_connected")
-                client = slack_factory() if is_slack else gmail_factory()
+                if is_slack:
+                    if slack_factory is None:
+                        raise SlackError("chat.postMessage", "not_connected")
+                    client = slack_factory()
+                else:
+                    client = gmail_factory()
             except Exception:  # noqa: BLE001 - missing token, bad credentials, anything
                 client = None
                 result = "failed"

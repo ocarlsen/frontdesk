@@ -23,7 +23,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from types import SimpleNamespace
+from typing import Protocol
 
 from . import assist
 from .evaluate import wilson
@@ -192,6 +192,19 @@ class Call:
     tokens_out: int = 0
 
 
+class _Labeled(Protocol):
+    """What score() prints about the model under test (a rejudge has only its recorded label)."""
+
+    name: str
+    model: str
+
+
+@dataclass
+class _Model:
+    name: str
+    model: str
+
+
 def _call(provider: Provider, system: str, user: str, schema: dict, check) -> Call:
     t0 = time.monotonic()
     try:
@@ -223,7 +236,7 @@ class CaseResult:
         return self.answer.ok and self.judge is not None and self.judge.ok
 
     def flag(self, name: str) -> bool:
-        return self.ok and bool(self.judge.data[name])
+        return self.judge is not None and self.ok and bool(self.judge.data[name])
 
     @property
     def error(self) -> str:
@@ -288,7 +301,7 @@ def rejudge(rep: dict, judge: Provider, root: Path, workers: int = 4) -> dict:
     with ThreadPoolExecutor(max_workers=workers) as pool:
         results = list(pool.map(one, rep["cases"]))
     name, _, model = rep["model"].partition(":")
-    out = score(results, checks, SimpleNamespace(name=name, model=model), judge)
+    out = score(results, checks, _Model(name, model), judge)
     # The answers are the original run's: keep what describes them, and say what was redone.
     out.update(model_served=rep["model_served"], prompt_version=rep["prompt_version"],
                answers_run_at=rep["run_at"], rejudged=True)
@@ -311,7 +324,7 @@ def _p50(values: list[int]) -> int:
     return sorted(values)[len(values) // 2] if values else 0
 
 
-def score(results: list[CaseResult], checks: list[dict], provider: Provider,
+def score(results: list[CaseResult], checks: list[dict], provider: _Labeled,
           judge: Provider) -> dict:
     by = {c: [r for r in results if r.condition == c] for c in CONDITIONS}
 
@@ -362,8 +375,9 @@ def score(results: list[CaseResult], checks: list[dict], provider: Provider,
                            "p50_latency_ms": _p50([j.latency_ms for j in judged]
                                                   + [c["latency_ms"] for c in checks])}},
         "cases": [{"scenario": r.scenario, "condition": r.condition, "ok": r.ok,
-                   **({f: r.judge.data[f] for f in FLAGS} if r.ok else {f: None for f in FLAGS}),
-                   "quote": r.judge.data["quote"] if r.ok else "",
+                   **({f: r.judge.data[f] for f in FLAGS} if r.judge and r.ok
+                      else {f: None for f in FLAGS}),
+                   "quote": r.judge.data["quote"] if r.judge and r.ok else "",
                    "answer": r.answer.data.get("answer", "") if r.answer.ok else "",
                    "error": r.error} for r in results],
     }

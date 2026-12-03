@@ -23,8 +23,10 @@ from __future__ import annotations
 import threading
 import time
 from pathlib import Path
+from typing import cast
 from urllib.parse import parse_qs, urlsplit
 
+from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import Flow
 
 from .. import config
@@ -54,9 +56,9 @@ def _kind(kind) -> str:
     return kind
 
 
-# state -> (kind, flow, redirect_uri, created). Module-level: one server process, and the flow
-# holds the PKCE verifier, which never leaves this process.
-_pending: dict[str, tuple[str, Flow, str, float]] = {}
+# state -> (kind, flow, redirect_uri, created, origin). Module-level: one server process, and the
+# flow holds the PKCE verifier, which never leaves this process.
+_pending: dict[str, tuple[str, Flow, str, float, str]] = {}
 _lock = threading.Lock()
 # Bumped on every connect or disconnect, so a long-lived Gmail client (the send dispatcher)
 # knows to reload its token.
@@ -171,7 +173,7 @@ def finish_with_origin(query_or_url: str) -> tuple[str, str]:
     if sorted(granted) != sorted(_scopes(kind)):
         raise ConnectError("Google granted a different permission than FrontDesk asked for; "
                            "start again and leave every permission ticked.")
-    creds = flow.credentials
+    creds = cast(Credentials, flow.credentials)   # stubs say a union; a user flow yields these
     if not creds.refresh_token:
         raise ConnectError("Google sent no refresh token, so the sign-in would last an hour. "
                            "Remove FrontDesk at myaccount.google.com/permissions, then connect "

@@ -131,7 +131,7 @@ def _empty_result() -> tuple[set[str], set[str], dict[str, list[dict]]]:
     return set(), set(), {name: [] for name in BUCKET_NAMES}
 
 
-def _run(client, cfg: iu.ImapConfig, owner: str, since: datetime, now: datetime,
+def _run(client: imaplib.IMAP4, cfg: iu.ImapConfig, owner: str, since: datetime, now: datetime,
         newsletter_senders: tuple[str, ...], person_senders: tuple[str, ...],
         ignore: tuple[str, ...],
         other_senders: tuple[str, ...] = ()) -> tuple[set[str], set[str], dict[str, list[dict]]]:

@@ -213,7 +213,7 @@ MAX_DRAFT_CHARS = 20_000
 _PLACEHOLDER = re.compile(r"\[[^\]\n]{1,80}\]")
 
 
-def save_draft(store: Store, item_id: str, body: str, seen_updated_at: str,
+def save_draft(store: Store, item_id: str, body: object, seen_updated_at: str,
                gmail: GmailClient | None, client_key: str, reply_all: bool = False) -> dict:
     """A threaded Gmail draft from exactly the text in the box. Drafts only: nothing here sends."""
     if not _CLIENT_KEY.fullmatch(client_key or ""):
@@ -320,6 +320,8 @@ def mark_read(store: Store, item_id: str, gmail: GmailClient | None, slack=None)
         store.set_local_unread(item_id, False)
         store.set_labels(item_id, [lb for lb in item.labels if lb != "UNREAD"])
         item = store.get_item(item_id)
+        if item is None:
+            raise ActionError("unknown thread (it may have been synced away)")
     if "UNREAD" not in item.labels:
         return {"status": "already_read"}
     if item.source == "slack":

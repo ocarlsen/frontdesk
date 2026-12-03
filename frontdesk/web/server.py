@@ -1253,7 +1253,7 @@ def make_handler(db_path: Path, settings: dict | None = None, token: str | None 
                 return
             # Re-read settings per request (except the demo's fixed ones), so an edit to
             # settings.json, e.g. the owner profile, applies on the next Sync without a restart.
-            s = settings if (settings or {}).get("demo") else config.settings()
+            s = settings if settings is not None and settings.get("demo") else config.settings()
             if self.path == "/api/sync":
                 status, out = run_sync(db_path, s)
             else:
@@ -1276,7 +1276,7 @@ def make_handler(db_path: Path, settings: dict | None = None, token: str | None 
                     status, out = run_action(db_path, s, req)
             self._send(status, json.dumps(out).encode(), "application/json; charset=utf-8")
 
-        def log_message(self, fmt: str, *args) -> None:
+        def log_message(self, format: str, *args) -> None:
             pass  # never log request lines: paths carry message ids
 
     return Handler
