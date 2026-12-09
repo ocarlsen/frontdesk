@@ -88,7 +88,7 @@ class _FetchStats:
                 f"{self.nbytes / 1024:.0f} KB, {self.seconds:.1f}s")
 
 
-def _fetch_counted(client, uids: list[str], items: str, stats: _FetchStats,
+def _fetch_counted(client: imaplib.IMAP4, uids: list[str], items: str, stats: _FetchStats,
                    socket_timeout: float) -> list:
     """iu._fetch, chunk for chunk, but counting; a timeout mid-fetch becomes the step failure
     with the counts in its detail. Cause stays the original exception, so the caller can tell a
