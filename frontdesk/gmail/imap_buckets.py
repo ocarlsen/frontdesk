@@ -46,7 +46,9 @@ IMAP data, *before* running the bucketing loop. `report()` then re-derives the s
 from __future__ import annotations
 
 import imaplib
+import logging
 import math
+import time
 from collections.abc import Callable
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
@@ -55,6 +57,9 @@ from email.utils import parseaddr
 from . import imap_unanswered as iu
 
 TIMEOUT_S = iu.TIMEOUT_S
+# Per-recv socket timeout, shorter than the overall cap so one stuck FETCH leaves budget for a
+# retry on a fresh connection. A big fetch that keeps receiving data is unaffected (per recv).
+FETCH_SOCKET_TIMEOUT_S = 20
 DEFAULT_LIMIT = 15
 BUCKET_NAMES = ("unanswered", "newsletters", "other")
 CATEGORIES = ("promotions", "updates", "social", "forums")
@@ -64,8 +69,51 @@ OWNER_QUERY = "from:me newer_than:{days}d -in:chats -in:drafts"
 CATEGORY_QUERY = "category:{cat} newer_than:{days}d -in:chats -in:drafts"
 
 
+log = logging.getLogger(__name__)
+
+
 class BucketsError(iu._StepError):
     pass
+
+
+class _FetchStats:
+    """Counts only (never mail content): UIDs requested/received, bytes, seconds in FETCH."""
+
+    def __init__(self) -> None:
+        self.requested = self.fetched = self.nbytes = 0
+        self.seconds = 0.0
+
+    def __str__(self) -> str:
+        return (f"fetched {self.fetched} of {self.requested} uids, "
+                f"{self.nbytes / 1024:.0f} KB, {self.seconds:.1f}s")
+
+
+def _fetch_counted(client: imaplib.IMAP4, uids: list[str], items: str, stats: _FetchStats,
+                   socket_timeout: float) -> list:
+    """iu._fetch, chunk for chunk, but counting; a timeout mid-fetch becomes the step failure
+    with the counts in its detail. Cause stays the original exception, so the caller can tell a
+    socket timeout (retryable) from the overall SIGALRM _Timeout (budget spent)."""
+    stats.requested += len(uids)
+    out: list = []
+    t0 = time.monotonic()
+    try:
+        for i in range(0, len(uids), iu.FETCH_CHUNK):
+            chunk = uids[i:i + iu.FETCH_CHUNK]
+            part = iu._ok(*client.uid("FETCH", ",".join(chunk), items), "FETCH")
+            out += part
+            stats.fetched += len(chunk)
+            stats.nbytes += sum(len(x[1]) for x in part
+                                if isinstance(x, tuple) and isinstance(x[1], bytes | bytearray))
+    except (iu._Timeout, TimeoutError) as e:
+        stats.seconds += time.monotonic() - t0
+        why = str(e) if isinstance(e, iu._Timeout) else f"socket read over {socket_timeout:g}s"
+        raise BucketsError("imap fetch", f"timed out ({why}); {stats}") from e
+    stats.seconds += time.monotonic() - t0
+    return out
+
+
+def _is_fetch_socket_timeout(e: BucketsError) -> bool:
+    return e.step == "imap fetch" and isinstance(e.__cause__, TimeoutError)
 
 
 def _newsletter_senders(settings: dict) -> tuple[str, ...]:
@@ -113,18 +161,40 @@ def find_buckets(cfg: iu.ImapConfig, since: datetime, newsletter_senders: tuple[
     tests pass a stub, exactly as imap_unanswered.find_unanswered does."""
     connect = connect or (lambda h, p, t: imaplib.IMAP4_SSL(h, p, timeout=t))
     owner = cfg.account.strip().lower()
+    sock_t = min(FETCH_SOCKET_TIMEOUT_S, timeout) if timeout > 0 else FETCH_SOCKET_TIMEOUT_S
+    first: _FetchStats | None = None
+    # The overall SIGALRM can fire inside the old client's logout(), where suppress() swallows
+    # it and leaves no alarm armed; the deadline stops a retry from running uncapped then.
+    deadline = time.monotonic() + timeout if timeout > 0 else None
     try:
         with iu._overall_timeout(timeout):
-            with iu._step("imap connect", error_cls=BucketsError):
-                client = connect(cfg.host, iu.PORT, timeout)
-            try:
-                return _run(client, cfg, owner, since, now or datetime.now(UTC),
-                           newsletter_senders, person_senders, cfg.ignore, other_senders)
-            finally:
-                with suppress(Exception):   # the result (or the real error) stands
-                    client.logout()
+            for attempt in (1, 2):
+                stats = _FetchStats()
+                try:
+                    with iu._step("imap connect", error_cls=BucketsError):
+                        client = connect(cfg.host, iu.PORT, sock_t)
+                    try:
+                        result = _run(client, cfg, owner, since, now or datetime.now(UTC),
+                                      newsletter_senders, person_senders, cfg.ignore,
+                                      other_senders, stats, sock_t)
+                    finally:
+                        with suppress(Exception):   # the result (or the real error) stands
+                            client.logout()
+                except BucketsError as e:
+                    # One retry, only for a socket timeout in a fetch (never the overall
+                    # SIGALRM budget, never another step or error), on a brand-new connection.
+                    if (attempt == 1 and _is_fetch_socket_timeout(e)
+                            and (deadline is None or time.monotonic() < deadline)):
+                        first = stats
+                        continue
+                    raise
+                if first is not None:
+                    log.warning("inbox-buckets: imap fetch timed out on the first connection "
+                                "(%s); retry on a fresh connection succeeded", first)
+                return result
     except iu._Timeout as e:      # fired between steps
         raise BucketsError("timeout", str(e)) from e
+    raise AssertionError("unreachable")   # pragma: no cover
 
 
 def _empty_result() -> tuple[set[str], set[str], dict[str, list[dict]]]:
@@ -134,7 +204,10 @@ def _empty_result() -> tuple[set[str], set[str], dict[str, list[dict]]]:
 def _run(client: imaplib.IMAP4, cfg: iu.ImapConfig, owner: str, since: datetime, now: datetime,
         newsletter_senders: tuple[str, ...], person_senders: tuple[str, ...],
         ignore: tuple[str, ...],
-        other_senders: tuple[str, ...] = ()) -> tuple[set[str], set[str], dict[str, list[dict]]]:
+        other_senders: tuple[str, ...] = (), stats: _FetchStats | None = None,
+        socket_timeout: float = FETCH_SOCKET_TIMEOUT_S,
+        ) -> tuple[set[str], set[str], dict[str, list[dict]]]:
+    stats = stats or _FetchStats()
     with iu._step("imap login", error_cls=BucketsError):
         client.login(cfg.account, cfg.password)
     with iu._step("imap list", error_cls=BucketsError):
@@ -147,11 +220,12 @@ def _run(client: imaplib.IMAP4, cfg: iu.ImapConfig, owner: str, since: datetime,
     if not cand:
         return _empty_result()
     with iu._step("imap fetch", error_cls=BucketsError):
-        cand_dat = iu._fetch(client, cand, iu.FETCH_ITEMS)
+        cand_dat = _fetch_counted(client, cand, iu.FETCH_ITEMS, stats, socket_timeout)
     with iu._step("imap search", error_cls=BucketsError):
         mine = iu._search(client, OWNER_QUERY.format(days=days))
     with iu._step("imap fetch", error_cls=BucketsError):
-        mine_dat = iu._fetch(client, mine, iu.OWNER_FETCH_ITEMS) if mine else []
+        mine_dat = (_fetch_counted(client, mine, iu.OWNER_FETCH_ITEMS, stats, socket_timeout)
+                    if mine else [])
     with iu._step("imap search", error_cls=BucketsError):
         category_uids: set[int] = set()
         for cat in CATEGORIES:
