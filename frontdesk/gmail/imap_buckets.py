@@ -180,6 +180,8 @@ def find_buckets(cfg: iu.ImapConfig, since: datetime, newsletter_senders: tuple[
                     finally:
                         with suppress(Exception):   # the result (or the real error) stands
                             client.logout()
+                        with suppress(Exception):   # logout can fail before imaplib closes it
+                            client.shutdown()
                 except BucketsError as e:
                     # One retry, only for a socket timeout in a fetch (never the overall
                     # SIGALRM budget, never another step or error), on a brand-new connection.
