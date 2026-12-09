@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import logging
+import sys
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -36,6 +37,16 @@ class FlakyStub(BucketStub):
     def logout(self):
         self.logged_out = True
         return "BYE", [b"bye"]
+
+    def shutdown(self):
+        self.shut_down = True
+
+
+class BrokenLogoutStub(FlakyStub):
+    """logout() fails (as on a dead socket) before imaplib would close the socket."""
+
+    def logout(self):
+        raise OSError("socket is dead")
 
 
 def find(stubs, **kw):
@@ -133,12 +144,43 @@ def wired(monkeypatch, tmp_path):
     return use
 
 
+class _StderrHandler(logging.StreamHandler):
+    """Writes to whatever sys.stderr is at emit time, so it lands in capsys's capture."""
+
+    def __init__(self):
+        super().__init__()
+
+    @property
+    def stream(self):
+        return sys.stderr
+
+    @stream.setter
+    def stream(self, value):
+        pass
+
+
+@pytest.fixture
+def prod_logging(capsys):
+    """Send logging to the captured stderr the way production does (cli.configure_logging).
+    pytest's own handlers make that basicConfig a no-op under test, so attach the same
+    stderr handler and format by hand, for this test only."""
+    root = logging.getLogger()
+    handler = _StderrHandler()
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+    level = root.level
+    root.addHandler(handler)
+    root.setLevel(logging.WARNING)
+    yield
+    root.removeHandler(handler)
+    root.setLevel(level)
+
+
 def recent():
     n = datetime.now(UTC)
     return [cmsg(1, 2501, n - timedelta(hours=3), "Alice <alice@example.org>")]
 
 
-def test_cli_failure_line_is_first_stderr_line(wired, capsys):
+def test_cli_failure_line_is_first_stderr_line(wired, prod_logging, capsys):
     settings_file()
     wired([FlakyStub(recent(), TimeoutError("timed out"), fail_on=1),
            FlakyStub(recent(), TimeoutError("timed out"), fail_on=1)])
@@ -151,7 +193,7 @@ def test_cli_failure_line_is_first_stderr_line(wired, capsys):
     assert "fetched 0 of 1 uids" in lines[0]
 
 
-def test_cli_success_is_silent_on_stderr(wired, capsys):
+def test_cli_success_is_silent_on_stderr(wired, prod_logging, capsys):
     settings_file()
     wired([FlakyStub(recent())])
     rc = cli.main(["inbox-buckets", "--since",
@@ -161,14 +203,9 @@ def test_cli_success_is_silent_on_stderr(wired, capsys):
     assert json.loads(cap.out)["total"] == 1
 
 
-
 def test_no_retry_once_the_overall_deadline_has_passed(monkeypatch):
     """An overall alarm swallowed inside the old client's logout leaves no alarm armed; the
     deadline still blocks the retry, so a spent budget never buys a second, uncapped attempt."""
-    import pytest
-
-    from frontdesk.gmail import imap_buckets as ib
-
     clock = iter([0.0, 1000.0, 1000.0, 1000.0])
     monkeypatch.setattr(ib.time, "monotonic", lambda: next(clock))
 
@@ -195,3 +232,26 @@ def test_no_retry_once_the_overall_deadline_has_passed(monkeypatch):
                         timeout=60)
     assert ei.value.step == "imap fetch"
     assert len(connects) == 1
+
+
+def test_first_socket_is_shut_down_before_the_retry_connects():
+    a = BrokenLogoutStub(MSGS, TimeoutError("timed out"), fail_on=1)
+    b = FlakyStub(MSGS)
+    order = []
+    a.shutdown = lambda: order.append("shutdown-a")
+    stubs = iter([a, b])
+
+    def connect(h, p, t):
+        order.append("connect")
+        return next(stubs)
+    classified = ib.find_buckets(cfg(), SINCE, now=NOW, connect=connect)
+    assert order[:3] == ["connect", "shutdown-a", "connect"]
+    assert sorted(bucket_ids(classified, "unanswered")) == ["2501", "2502"]
+
+
+def test_shutdown_failure_never_masks_the_result():
+    class BadShutdown(BrokenLogoutStub):
+        def shutdown(self):
+            raise OSError("already closed")
+    classified, _ = find([BadShutdown(MSGS)])
+    assert sorted(bucket_ids(classified, "unanswered")) == ["2501", "2502"]
