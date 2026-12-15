@@ -5,7 +5,7 @@
    [placeholders] remain, if a new message arrived since the page loaded the thread, on an
    account mismatch, or over the rate limits.
 2. confirm: the owner has seen exactly that message on the confirm screen; it is queued to go out
-   UNDO_SECONDS later.
+   UNDO_SECONDS later. The rate limits are checked again here, in the same transaction.
 3. cancel: possible until the dispatcher picks it up. After that Gmail has it; there is no recall.
 4. dispatch (the server's background loop): sends due messages. A new message in the thread
    since prepare, or a queue entry far past its time (the server was down), stops it. The send
@@ -57,12 +57,24 @@ def _parse(s: str) -> datetime:
     return datetime.strptime(s, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
 
 
+def _counted_at(row) -> datetime:
+    """When a send counts against the limits: the later of its prepare and its send time, so a
+    send prepared long ago and confirmed now counts as now."""
+    t = _parse(row["created_at"])
+    send_at = json.loads(row["payload"] or "{}").get("send_at")
+    return max(t, _parse(send_at)) if send_at else t
+
+
 def _check_limits(store: Store, item_id: str, now: datetime) -> None:
-    rows = store.db.execute("SELECT item_id, created_at, status FROM actions WHERE kind='send'")
+    """Refuse a send over the limits, counting the sends already queued or past it. Called by
+    prepare, and by confirm inside the transaction that queues, so many prepares followed by
+    many confirms cannot all queue."""
+    rows = store.db.execute("SELECT item_id, created_at, status, payload FROM actions "
+                            "WHERE kind='send'").fetchall()
     recent = [r for r in rows if r["status"] in LIVE]
-    if sum(_parse(r["created_at"]) > now - timedelta(hours=1) for r in recent) >= MAX_PER_HOUR:
+    if sum(_counted_at(r) > now - timedelta(hours=1) for r in recent) >= MAX_PER_HOUR:
         raise ActionError(f"send limit reached ({MAX_PER_HOUR} an hour)")
-    if any(r["item_id"] == item_id and _parse(r["created_at"]) > now - PER_THREAD_GAP
+    if any(r["item_id"] == item_id and _counted_at(r) > now - PER_THREAD_GAP
            for r in recent):
         raise ActionError("a reply to this thread went out in the last 10 minutes")
 
@@ -154,16 +166,28 @@ def _row(store: Store, action_id: int):
 
 def confirm(store: Store, action_id: int, now: datetime | None = None) -> dict:
     now = now or _now()
-    row = _row(store, action_id)
-    if row["status"] != "prepared":
-        raise ActionError(f"this send is {row['status']}, not awaiting confirmation")
-    p = _payload(row)
-    item = store.get_item(row["item_id"])
-    if item is None or item.updated_at != p["seen_updated_at"]:
-        store.finish_action(action_id, "stale", p)
-        raise ActionError("a new message arrived in this thread; reload before sending")
-    p["send_at"] = _iso(now + timedelta(seconds=UNDO_SECONDS))
-    store.finish_action(action_id, "queued", p)   # demo too, so Undo behaves the same
+    # BEGIN IMMEDIATE: two confirms at once serialize, so the second one's limit check sees the
+    # first one queued. Raw statements, not store.tx(), which would commit part way through.
+    store.db.execute("BEGIN IMMEDIATE")
+    try:
+        row = _row(store, action_id)
+        if row["status"] != "prepared":
+            raise ActionError(f"this send is {row['status']}, not awaiting confirmation")
+        p = _payload(row)
+        item = store.get_item(row["item_id"])
+        if item is None or item.updated_at != p["seen_updated_at"]:
+            store.db.execute("UPDATE actions SET status='stale' WHERE id=?", (action_id,))
+            store.db.commit()
+            raise ActionError("a new message arrived in this thread; reload before sending")
+        _check_limits(store, row["item_id"], now)   # refused: stays prepared
+        p["send_at"] = _iso(now + timedelta(seconds=UNDO_SECONDS))
+        store.db.execute("UPDATE actions SET status='queued', payload=? WHERE id=?",
+                         (json.dumps(p), action_id))   # demo too, so Undo behaves the same
+        store.db.commit()
+    except BaseException:
+        if store.db.in_transaction:
+            store.db.rollback()
+        raise
     return {"status": "queued", "send_at": p["send_at"], "undo_seconds": UNDO_SECONDS,
             "demo": bool(p.get("demo"))}
 
