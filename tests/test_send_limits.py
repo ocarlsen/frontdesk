@@ -11,8 +11,11 @@ from frontdesk.actions import ActionError
 from frontdesk.items import Item, Message
 from frontdesk.store import Store
 
-# Rows get created_at from the real clock, so the tests run on the real clock too.
-NOW = datetime.now(UTC).replace(microsecond=0)
+
+def clock() -> datetime:
+    """Rows get created_at from the real clock, so each test reads the real clock when it starts
+    (never at import: a module-level time goes stale while the rest of the suite runs)."""
+    return datetime.now(UTC).replace(microsecond=0)
 
 
 def store(tmp_path, threads=12):
@@ -24,7 +27,7 @@ def store(tmp_path, threads=12):
     return s
 
 
-def prep(s, g, thread, key, now=NOW):
+def prep(s, g, thread, key, now):
     return sending.prepare(s, f"gmail:t{thread}", "Thursday works.", SEEN, g,
                            f"click-{key:04d}", now=now)["action_id"]
 
@@ -35,7 +38,8 @@ def status(s, aid):
 
 def test_eleventh_confirm_is_refused_after_many_prepares(tmp_path):
     s, g = store(tmp_path), FakeGmail()
-    ids = [prep(s, g, i, i) for i in range(1, 13)]   # all prepared before any confirm
+    NOW = clock()
+    ids = [prep(s, g, i, i, NOW) for i in range(1, 13)]   # all prepared before any confirm
     for aid in ids[:10]:
         assert sending.confirm(s, aid, now=NOW)["status"] == "queued"
     for aid in ids[10:]:
@@ -47,10 +51,11 @@ def test_eleventh_confirm_is_refused_after_many_prepares(tmp_path):
 
 def test_interleaved_prepares_and_confirms_stop_at_ten(tmp_path):
     s, g = store(tmp_path), FakeGmail()
-    ids = [prep(s, g, 1, 1), prep(s, g, 2, 2)]
+    NOW = clock()
+    ids = [prep(s, g, 1, 1, NOW), prep(s, g, 2, 2, NOW)]
     queued, refused = 0, 0
     for i in range(3, 13):
-        ids.append(prep(s, g, i, i))                  # prepare ahead of the confirms
+        ids.append(prep(s, g, i, i, NOW))           # prepare ahead of the confirms
         sending.confirm(s, ids[queued], now=NOW)
         queued += 1
     for aid in ids[queued:]:
@@ -65,7 +70,8 @@ def test_interleaved_prepares_and_confirms_stop_at_ten(tmp_path):
 
 def test_second_send_to_one_thread_within_ten_minutes_is_refused_at_confirm(tmp_path):
     s, g = store(tmp_path), FakeGmail()
-    a, b = prep(s, g, 1, 1), prep(s, g, 1, 2)          # both prepared: nothing live yet
+    NOW = clock()
+    a, b = prep(s, g, 1, 1, NOW), prep(s, g, 1, 2, NOW)   # both prepared: nothing live yet
     sending.confirm(s, a, now=NOW)
     with pytest.raises(ActionError, match="last 10 minutes"):
         sending.confirm(s, b, now=NOW + timedelta(minutes=9))
@@ -76,7 +82,8 @@ def test_second_send_to_one_thread_within_ten_minutes_is_refused_at_confirm(tmp_
 
 def test_a_send_prepared_long_ago_counts_from_its_confirm(tmp_path):
     s, g = store(tmp_path), FakeGmail()
-    ids = [prep(s, g, i, i) for i in range(1, 12)]
+    NOW = clock()
+    ids = [prep(s, g, i, i, NOW) for i in range(1, 12)]
     old = (NOW - timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
     with s.tx() as db:                                 # prepared two hours ago
         db.execute("UPDATE actions SET created_at=?", (old,))
@@ -85,12 +92,13 @@ def test_a_send_prepared_long_ago_counts_from_its_confirm(tmp_path):
     with pytest.raises(ActionError, match="10 an hour"):
         sending.confirm(s, ids[10], now=NOW)
     with pytest.raises(ActionError, match="10 an hour"):  # and prepare sees them too
-        prep(s, g, 12, 12)
+        prep(s, g, 12, 12, NOW)
 
 
 def test_refused_confirm_leaves_no_open_transaction(tmp_path):
     s, g = store(tmp_path), FakeGmail()
-    a, b = prep(s, g, 1, 1), prep(s, g, 1, 2)
+    NOW = clock()
+    a, b = prep(s, g, 1, 1, NOW), prep(s, g, 1, 2, NOW)
     sending.confirm(s, a, now=NOW)
     with pytest.raises(ActionError):
         sending.confirm(s, b, now=NOW)
